@@ -3,6 +3,20 @@ use tracing::{field::Visit, Level, Subscriber};
 use tracing_subscriber::Layer;
 use webhook::client::WebhookClient;
 
+/// Discord rejects message content longer than this many characters
+const MAX_MESSAGE_CHARS: usize = 2000;
+
+/// Shortens `msg` to fit in a single webhook message, marking that it was cut
+fn truncate_message(msg: String) -> String {
+    if msg.chars().count() <= MAX_MESSAGE_CHARS {
+        return msg;
+    }
+
+    const MARKER: &str = "… *(truncated)*";
+    let keep = MAX_MESSAGE_CHARS - MARKER.chars().count();
+    msg.chars().take(keep).chain(MARKER.chars()).collect()
+}
+
 pub struct WebhookLayer {
     event_tx: flume::Sender<String>,
 }
@@ -81,7 +95,9 @@ where
             note = note
         );
 
-        self.event_tx.send(msg).unwrap();
+        // never panic inside the logging path; if the sender task is gone
+        // there is nowhere to report it anyway
+        let _ = self.event_tx.send(truncate_message(msg));
     }
 }
 
@@ -97,4 +113,28 @@ impl<'a> Visit for Visitor<'a> {
     }
 
     // TODO: the rest
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn short_messages_are_untouched() {
+        let msg = "hello".to_string();
+        assert_eq!(truncate_message(msg.clone()), msg);
+
+        let exact = "a".repeat(MAX_MESSAGE_CHARS);
+        assert_eq!(truncate_message(exact.clone()), exact);
+    }
+
+    #[test]
+    fn long_messages_fit_discord_limit() {
+        // multi-byte chars make sure we cut on char boundaries, not bytes
+        let msg = "æ".repeat(MAX_MESSAGE_CHARS * 2);
+        let out = truncate_message(msg);
+
+        assert_eq!(out.chars().count(), MAX_MESSAGE_CHARS);
+        assert!(out.ends_with("*(truncated)*"));
+    }
 }
