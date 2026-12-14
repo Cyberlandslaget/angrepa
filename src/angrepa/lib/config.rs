@@ -208,11 +208,11 @@ impl Args {
         let wh_url = self.get_wh_url()?;
 
         if let Some(wh_url) = wh_url {
-            let url = wh_url.clone();
             let wh = WebhookLayer::new(wh_url);
             tracing::subscriber::set_global_default(subscriber.with(wh))?;
 
-            info!("webhook url: {}", url);
+            // don't log the url itself, it contains the webhook's secret token
+            info!("webhook logging enabled");
         } else {
             tracing::subscriber::set_global_default(subscriber)?;
 
