@@ -31,10 +31,7 @@ pub struct FaustFetcher {
 
 impl FaustFetcher {
     pub fn new(teams: String, scoreboard: String, format: String) -> Self {
-        let client = reqwest::Client::builder()
-            .pool_max_idle_per_host(0) // should disable pooling which fixes errors against some hosts
-            .build()
-            .unwrap();
+        let client = super::http_client();
 
         Self {
             client,
@@ -82,8 +79,15 @@ impl Fetcher for FaustFetcher {
                 }
                 .to_owned();
 
-                let team = team.parse::<i32>().unwrap();
-                let team = self.format.replace("{x}", &format!("{}", team));
+                // the gameserver controls this json, so don't let one odd key
+                // panic the fetcher for the rest of the ctf
+                let team = match team.parse::<i32>() {
+                    Ok(team) => self.format.replace("{x}", &team.to_string()),
+                    Err(_) => {
+                        warn!("Skipping non-numeric team id '{team}' for {service}");
+                        continue;
+                    }
+                };
 
                 let mut ticks = HashMap::new();
                 ticks.insert(current_tick, flagids); // just this one
@@ -165,6 +169,38 @@ mod tests {
         let services = fetcher.services().await.unwrap();
 
         dbg!(&services);
+
+        gameserver.abort();
+    }
+
+    #[tokio::test]
+    async fn non_numeric_team_ids_are_skipped() {
+        const TEAMS_WITH_BAD_KEY: &str = r#"
+            {
+                "teams": [2],
+                "flag_ids": {
+                    "service_1": {
+                        "2": [["user1"]],
+                        "not-a-team": [["user2"]]
+                    }
+                }
+            }"#;
+
+        let teams = warp::path!("teams").map(|| TEAMS_WITH_BAD_KEY);
+        let scoreboard = warp::path!("scoreboard").map(|| SCOREBOARD_JSON);
+        // ephemeral port, bound before we send any request
+        let (addr, server) = warp::serve(teams.or(scoreboard)).bind_ephemeral(([127, 0, 0, 1], 0));
+        let gameserver = tokio::spawn(server);
+
+        let fetcher = FaustFetcher::new(
+            format!("http://{addr}/teams"),
+            format!("http://{addr}/scoreboard"),
+            "1.20.{x}.1".to_string(),
+        );
+
+        let services = fetcher.services().await.unwrap();
+        let teams: Vec<_> = services.0["service_1"].teams.keys().cloned().collect();
+        assert_eq!(teams, vec!["1.20.2.1".to_string()]);
 
         gameserver.abort();
     }

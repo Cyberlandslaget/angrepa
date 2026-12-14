@@ -54,7 +54,7 @@ pub struct EnowarsFetcher {
 
 impl EnowarsFetcher {
     pub fn new(endpoint: String, ips_endpoint: String) -> Self {
-        let client = reqwest::Client::new();
+        let client = super::http_client();
 
         Self {
             client,

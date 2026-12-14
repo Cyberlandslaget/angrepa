@@ -108,6 +108,22 @@ pub trait Fetcher {
     async fn ips(&self) -> Result<Vec<String>, FetcherError>;
 }
 
+/// Fibonacci backoff starting at `start_ms`, capped so a long outage doesn't
+/// push retries minutes apart (uncapped, the 20th retry waits ~11 minutes)
+fn retry_strategy(start_ms: u64) -> impl Iterator<Item = std::time::Duration> {
+    FibonacciBackoff::from_millis(start_ms).max_delay(std::time::Duration::from_secs(5))
+}
+
+/// HTTP client for fetchers; the timeout keeps a stalled gameserver from
+/// hanging a fetch (reqwest has no timeout by default)
+pub(crate) fn http_client() -> reqwest::Client {
+    reqwest::Client::builder()
+        .pool_max_idle_per_host(0) // disabling pooling fixes errors against some hosts
+        .timeout(std::time::Duration::from_secs(10))
+        .build()
+        .expect("static reqwest client config is valid")
+}
+
 // routine
 pub async fn run(fetcher: impl Fetcher, config: &config::Root) {
     let common = &config.common;
@@ -129,7 +145,7 @@ pub async fn run(fetcher: impl Fetcher, config: &config::Root) {
 
     let mut db = Db::new(conn);
 
-    let ips = Retry::spawn(FibonacciBackoff::from_millis(100), || fetcher.ips())
+    let ips = Retry::spawn(retry_strategy(100), || fetcher.ips())
         .await
         .unwrap();
 
@@ -162,7 +178,7 @@ pub async fn run(fetcher: impl Fetcher, config: &config::Root) {
         let services = 'lp: {
             match tokio::time::timeout(
                 tokio::time::Duration::from_secs(config.common.tick / 2),
-                Retry::spawn(FibonacciBackoff::from_millis(10), || fetcher.services()),
+                Retry::spawn(retry_strategy(10), || fetcher.services()),
             )
             .await
             {
@@ -360,5 +376,18 @@ impl Fetchers {
             }
             _ => Err(eyre!("Unknown fetcher {}", config.manager.fetcher_name)),
         }
+    }
+}
+
+#[cfg(test)]
+mod retry_tests {
+    use super::retry_strategy;
+    use std::time::Duration;
+
+    #[test]
+    fn backoff_is_capped() {
+        let delays: Vec<_> = retry_strategy(100).take(40).collect();
+        assert!(delays.iter().all(|d| *d <= Duration::from_secs(5)));
+        assert_eq!(*delays.last().unwrap(), Duration::from_secs(5));
     }
 }
