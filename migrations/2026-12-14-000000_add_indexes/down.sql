@@ -1,0 +1,10 @@
+DROP INDEX target_team_service_created_at_idx;
+DROP INDEX target_service_created_at_idx;
+DROP INDEX execution_started_at_idx;
+DROP INDEX execution_target_id_idx;
+DROP INDEX execution_exploit_id_finished_at_idx;
+DROP INDEX flag_timestamp_idx;
+DROP INDEX flag_exploit_id_timestamp_idx;
+DROP INDEX flag_execution_id_idx;
+DROP INDEX flag_unsubmitted_idx;
+DROP INDEX flag_text_idx;
