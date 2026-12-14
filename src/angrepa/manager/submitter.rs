@@ -91,7 +91,7 @@ impl Submitters {
                     .ok_or(eyre!("DCTF submitter cookie must be a string"))?
                     .to_owned();
 
-                let dctf = DctfSubmitter::new(url, cookie);
+                let dctf = DctfSubmitter::new(url, cookie)?;
 
                 Ok(Self::Dctf(dctf))
             }
