@@ -22,6 +22,8 @@ fetcher_name = 'dummy'
 [runner]
 http_server = "[::]:8000"
 ws_server = "[::]:8001"
+# optional: browser origins allowed to call the API (default: any)
+#cors_origins = ["http://localhost:5173"]
 
 [database]
 username = "angrepa"
