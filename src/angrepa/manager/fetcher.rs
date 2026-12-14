@@ -189,15 +189,18 @@ pub async fn run(fetcher: impl Fetcher, config: &config::Root) {
         let configured_names = config.common.flagid_services_with_renames();
 
         if service_names != configured_names {
-            let missing = service_names.difference(&configured_names);
-            let extra = configured_names.difference(&service_names);
+            let not_in_config = service_names.difference(&configured_names);
+            let not_fetched = configured_names.difference(&service_names);
 
             error!(
-                "Fetcher and config disagree on service names! (after applying renames) got:{:?} != fetched:{:?}",
-                service_names, common.services
+                "Fetcher and config disagree on service names (after applying renames)! fetched: {:?}, configured: {:?}",
+                service_names, configured_names
             );
 
-            error!("Missing: {:?}.    Extra: {:?}", missing, extra);
+            error!(
+                "Fetched but not in config: {:?}. In config but not fetched: {:?}",
+                not_in_config, not_fetched
+            );
 
             continue;
         }
