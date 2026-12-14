@@ -36,8 +36,8 @@ cargo install diesel_cli --no-default-features --features postgres
 
 1. Create a [config](./config/)
 
-2. Create a CTF specific [fetcher](./src/manager/fetcher/) and [submitter](./src/manager/submitter/)
-    - Add your fetcher and submitter to [fetcher.rs](./src/manager/fetcher.rs) and [submitter.rs](./src/manager/submitter.rs)
+2. Create a CTF specific [fetcher](./src/angrepa/manager/fetcher/) and [submitter](./src/angrepa/manager/submitter/)
+    - Add your fetcher and submitter to [fetcher.rs](./src/angrepa/manager/fetcher.rs) and [submitter.rs](./src/angrepa/manager/submitter.rs)
 
 3. Start DB and adminer
     - Optional: change username/password in [config](./config/) and [docker-compose.yml](./docker-compose.yml)
@@ -58,13 +58,13 @@ cargo r -- config/CONFIG.toml
 or
 ```
 cargo build --release
-./target/release/angrepa config/CONFIG.toml
+./target/release/angrepa_server config/CONFIG.toml
 ```
 
 # Notes about exploits
 The docker CMD is rewritten so the spawned containers idle forever, and exploit
 executions are run using exec with that original cmd, prepending with a
-`timeout`. Therefore, do not write any complex CMDs with parenthasis, etc, and
+`timeout`. Therefore, do not write any complex CMDs with parentheses, etc, and
 make sure `timeout` exists on the system (or is implemented by the shell).
 
 ## Debugging
@@ -85,10 +85,10 @@ $ RUST_LOG=trace cargo r config/enowars7.toml
 ```
 
 # CLI by Example
-The default host is `http://angrepa.cybl`. http is assumed if no prefix is
+The default host is `http://angrepa.cybl:8000`. http is assumed if no prefix is
 specified.
 
-For any command you can supply `--help` to show additonal information.
+For any command you can supply `--help` to show additional information.
 ```sh
 $ angrepa exploit --help
 Usage: angrepa exploit <command> [<args>]
