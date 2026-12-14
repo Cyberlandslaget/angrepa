@@ -65,10 +65,15 @@ impl<'a> Db<'a> {
         Ok(())
     }
 
-    pub fn set_docker_containers(&mut self, ids: Vec<String>) -> Result<(), DbError> {
+    /// Replaces the container pool of a single exploit
+    pub fn set_docker_containers(
+        &mut self,
+        exploit_id: i32,
+        ids: Vec<String>,
+    ) -> Result<(), DbError> {
         use crate::schema::exploit::dsl::*;
 
-        diesel::update(exploit)
+        diesel::update(exploit.filter(id.eq(exploit_id)))
             .set(docker_containers.eq(ids))
             .execute(self.conn)?;
 
@@ -239,5 +244,64 @@ impl<'a> Db<'a> {
             .execute(self.conn)?;
 
         Ok(())
+    }
+}
+
+/// These need a migrated Postgres, e.g.
+/// `ANGREPA_TEST_DATABASE_URL=postgres://angrepa:a@localhost/angrepa_test cargo test -- --ignored`.
+/// Each test runs in a transaction that is rolled back.
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn test_conn() -> PgConnection {
+        let url = std::env::var("ANGREPA_TEST_DATABASE_URL")
+            .expect("set ANGREPA_TEST_DATABASE_URL to a migrated test database");
+        let mut conn = PgConnection::establish(&url).expect("connect to test database");
+        conn.begin_test_transaction().unwrap();
+        conn
+    }
+
+    fn add_exploit(db: &mut Db, name: &str, containers: &[&str]) -> ExploitModel {
+        db.add_service_checked("db_test_service").unwrap();
+        db.add_exploit(&ExploitInserter {
+            name: name.to_string(),
+            service: "db_test_service".to_string(),
+            blacklist: vec![],
+            enabled: false,
+            docker_image: "img".to_string(),
+            docker_containers: containers.iter().map(|c| c.to_string()).collect(),
+            pool_size: containers.len() as i32,
+        })
+        .unwrap()
+    }
+
+    fn containers(db: &mut Db, exploit_id: i32) -> Vec<String> {
+        db.exploit(exploit_id)
+            .unwrap()
+            .docker_containers
+            .into_iter()
+            .flatten()
+            .collect()
+    }
+
+    #[test]
+    #[ignore = "needs ANGREPA_TEST_DATABASE_URL"]
+    fn set_docker_containers_only_touches_one_exploit() {
+        let mut conn = test_conn();
+        let mut db = Db::new(&mut conn);
+
+        let a = add_exploit(&mut db, "a", &["a1"]);
+        let b = add_exploit(&mut db, "b", &["b1"]);
+
+        db.set_docker_containers(a.id, vec!["a2".into(), "a3".into()])
+            .unwrap();
+
+        assert_eq!(containers(&mut db, a.id), vec!["a2", "a3"]);
+        assert_eq!(
+            containers(&mut db, b.id),
+            vec!["b1"],
+            "other exploit changed"
+        );
     }
 }
