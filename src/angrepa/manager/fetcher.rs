@@ -158,6 +158,29 @@ pub async fn run(fetcher: impl Fetcher, config: &config::Root) {
 
         info!("tick {}", tick_number);
 
+        // services without flagids don't depend on the gameserver, so add
+        // them before fetching: a fetch failure or service name mismatch
+        // must not stop these from being attacked
+        for service_name in &common.services_without_flagid {
+            for team_ip in &ips {
+                let inserter = TargetInserter {
+                    flag_id: String::from(""),
+                    service: service_name.to_owned(),
+                    team: team_ip.to_owned(),
+                    created_at: chrono::Utc::now().naive_utc(),
+                    target_tick: tick_number as i32,
+                };
+
+                match db.add_target(&inserter) {
+                    Ok(_) => (),
+                    Err(e) => {
+                        error!("Could not add target: {}", e);
+                        continue;
+                    }
+                }
+            }
+        }
+
         // get updated info
         let services = 'lp: {
             match tokio::time::timeout(
@@ -207,27 +230,6 @@ pub async fn run(fetcher: impl Fetcher, config: &config::Root) {
         let mut target_skipped = 0;
         let mut target_tried = 0;
         let mut target_failed = 0;
-
-        // servicess without flagids
-        for service_name in &common.services_without_flagid {
-            for team_ip in &ips {
-                let inserter = TargetInserter {
-                    flag_id: String::from(""),
-                    service: service_name.to_owned(),
-                    team: team_ip.to_owned(),
-                    created_at: chrono::Utc::now().naive_utc(),
-                    target_tick: tick_number as i32,
-                };
-
-                match db.add_target(&inserter) {
-                    Ok(_) => (),
-                    Err(e) => {
-                        error!("Could not add target: {}", e);
-                        continue;
-                    }
-                }
-            }
-        }
 
         // services with flagid
         for (service_name, service) in &services.0 {
