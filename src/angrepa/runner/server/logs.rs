@@ -25,7 +25,10 @@ struct QueryPage {
 
 // GET /logs/exploits
 async fn exploits_all(State(state): State<Arc<AppState>>) -> (StatusCode, Json<Value>) {
-    let mut conn = state.db.get().unwrap();
+    let mut conn = match state.conn() {
+        Ok(conn) => conn,
+        Err(err) => return err,
+    };
     let mut db = Db::new(&mut conn);
 
     match db.exploits() {
@@ -43,7 +46,10 @@ async fn exploit_one(
     State(state): State<Arc<AppState>>,
     Path(id): Path<i32>,
 ) -> (StatusCode, Json<Value>) {
-    let mut conn = state.db.get().unwrap();
+    let mut conn = match state.conn() {
+        Ok(conn) => conn,
+        Err(err) => return err,
+    };
     let mut db = Db::new(&mut conn);
 
     match db.exploit(id) {
@@ -62,7 +68,10 @@ async fn exploit_flags(
     Path(id): Path<i32>,
     query: Query<QueryPage>,
 ) -> (StatusCode, Json<Value>) {
-    let mut conn = state.db.get().unwrap();
+    let mut conn = match state.conn() {
+        Ok(conn) => conn,
+        Err(err) => return err,
+    };
     let mut db = Db::new(&mut conn);
 
     let since = NaiveDateTime::from_timestamp_opt(query.since.unwrap_or(0), 0).unwrap();
@@ -81,7 +90,10 @@ async fn flags(
     State(state): State<Arc<AppState>>,
     query: Query<QueryPage>,
 ) -> (StatusCode, Json<Value>) {
-    let mut conn = state.db.get().unwrap();
+    let mut conn = match state.conn() {
+        Ok(conn) => conn,
+        Err(err) => return err,
+    };
     let mut db = Db::new(&mut conn);
 
     let since = NaiveDateTime::from_timestamp_opt(query.since.unwrap_or(0), 0).unwrap();
@@ -117,7 +129,10 @@ async fn flags_by_id(
     State(state): State<Arc<AppState>>,
     Json(payload): Json<FlagIdVector>,
 ) -> (StatusCode, Json<Value>) {
-    let mut conn = state.db.get().unwrap();
+    let mut conn = match state.conn() {
+        Ok(conn) => conn,
+        Err(err) => return err,
+    };
     let mut db = Db::new(&mut conn);
 
     let flags =
@@ -146,7 +161,10 @@ async fn executions(
     State(state): State<Arc<AppState>>,
     query: Query<QueryPage>,
 ) -> (StatusCode, Json<Value>) {
-    let mut conn = state.db.get().unwrap();
+    let mut conn = match state.conn() {
+        Ok(conn) => conn,
+        Err(err) => return err,
+    };
     let mut db = Db::new(&mut conn);
 
     let since = NaiveDateTime::from_timestamp_opt(query.since.unwrap_or(0), 0).unwrap();
@@ -176,7 +194,10 @@ async fn service_exploits(
     State(state): State<Arc<AppState>>,
     Path(service): Path<String>,
 ) -> (StatusCode, Json<Value>) {
-    let mut conn = state.db.get().unwrap();
+    let mut conn = match state.conn() {
+        Ok(conn) => conn,
+        Err(err) => return err,
+    };
     let mut db = Db::new(&mut conn);
 
     match db.service_exploits(&service) {
@@ -195,7 +216,10 @@ async fn service_flags(
     Path(service): Path<String>,
     query: Query<QueryPage>,
 ) -> (StatusCode, Json<Value>) {
-    let mut conn = state.db.get().unwrap();
+    let mut conn = match state.conn() {
+        Ok(conn) => conn,
+        Err(err) => return err,
+    };
     let mut db = Db::new(&mut conn);
 
     let since = NaiveDateTime::from_timestamp_opt(query.since.unwrap_or(0), 0).unwrap();
@@ -215,7 +239,10 @@ async fn service_executions(
     Path(service): Path<String>,
     query: Query<QueryPage>,
 ) -> (StatusCode, Json<Value>) {
-    let mut conn = state.db.get().unwrap();
+    let mut conn = match state.conn() {
+        Ok(conn) => conn,
+        Err(err) => return err,
+    };
     let mut db = Db::new(&mut conn);
 
     let since = NaiveDateTime::from_timestamp_opt(query.since.unwrap_or(0), 0).unwrap();
