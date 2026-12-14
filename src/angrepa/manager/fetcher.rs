@@ -42,7 +42,7 @@ pub use faust::FaustFetcher;
 pub enum Fetchers {
     Enowars(EnowarsFetcher),
     Faust(FaustFetcher),
-    Dummy(DummyFetcher),
+    Dummy(Box<DummyFetcher>),
     Statisk(StatiskFetcher),
 }
 
@@ -292,9 +292,9 @@ pub async fn run(fetcher: impl Fetcher, config: &config::Root) {
 impl Fetchers {
     pub fn from_conf(config: &config::Root) -> Result<Self, Report> {
         match config.manager.fetcher_name.as_str() {
-            "dummy" => Ok(Self::Dummy(DummyFetcher {
+            "dummy" => Ok(Self::Dummy(Box::new(DummyFetcher {
                 config: config.clone(),
-            })),
+            }))),
             "faust" => {
                 let teams = config
                     .manager
