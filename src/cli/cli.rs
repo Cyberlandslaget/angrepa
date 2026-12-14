@@ -1,11 +1,7 @@
 use argh::{self, FromArgs};
 use color_eyre::{eyre::eyre, Report};
 use reqwest::Url;
-use std::{
-    io::{Cursor, Read},
-    path::Path,
-    process::exit,
-};
+use std::{io::Cursor, path::Path, process::exit};
 use tar::Archive;
 use tokio::time::Instant;
 
@@ -106,27 +102,29 @@ pub struct Untarrer {
 }
 
 impl Untarrer {
+    /// Extracts the archive into `out_dir`
+    ///
+    /// Entries that would land outside `out_dir` (`..`, absolute paths) are
+    /// rejected, since archives come from the server and may be malicious.
     pub fn untar(self, out_dir: &Path) -> Result<(), Report> {
         let mut tar = Archive::new(Cursor::new(self.data));
-        std::fs::create_dir_all(out_dir).unwrap();
+        std::fs::create_dir_all(out_dir)?;
 
         for file in tar.entries()? {
             let mut file = file?;
+            let entry_path = file.path()?.into_owned();
 
-            let full_path = out_dir.join(file.header().path()?);
+            // unpack_in refuses to write outside out_dir, returning false
+            if !file.unpack_in(out_dir)? {
+                return Err(eyre!(
+                    "refusing to extract '{}': it points outside '{}'",
+                    entry_path.display(),
+                    out_dir.display()
+                ));
+            }
 
-            if full_path
-                .to_str()
-                .ok_or(eyre!("failed to stringify path"))?
-                .ends_with('/')
-            {
-                std::fs::create_dir_all(full_path)?
-            } else {
-                let mut data = Vec::new();
-                file.read_to_end(&mut data)?;
-                println!("{}", full_path.display());
-
-                std::fs::write(full_path, data)?;
+            if file.header().entry_type().is_file() {
+                println!("{}", out_dir.join(&entry_path).display());
             }
         }
 
@@ -143,5 +141,59 @@ struct GenericResponse {
 impl GenericResponse {
     fn success(&self) -> bool {
         self.status == "ok"
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Untarrer;
+
+    /// Builds a tar with one file, writing the raw name into the header so
+    /// that malicious names are not normalized away by the builder
+    fn tar_with_entry(name: &str, contents: &[u8]) -> Vec<u8> {
+        let mut header = tar::Header::new_gnu();
+        let name_field = &mut header.as_old_mut().name;
+        name_field[..name.len()].copy_from_slice(name.as_bytes());
+        header.set_size(contents.len() as u64);
+        header.set_entry_type(tar::EntryType::Regular);
+        header.set_mode(0o644);
+        header.set_cksum();
+
+        let mut builder = tar::Builder::new(Vec::new());
+        builder.append(&header, contents).unwrap();
+        builder.into_inner().unwrap()
+    }
+
+    fn scratch_dir(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("angrepa_untar_{name}_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        dir
+    }
+
+    #[test]
+    fn extracts_nested_files() {
+        let root = scratch_dir("ok");
+        let out = root.join("out");
+
+        let data = tar_with_entry("sub/exploit.py", b"print(1)");
+        Untarrer { data }.untar(&out).unwrap();
+
+        assert_eq!(
+            std::fs::read(out.join("sub/exploit.py")).unwrap(),
+            b"print(1)"
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn rejects_parent_traversal() {
+        let root = scratch_dir("slip");
+        let out = root.join("out");
+
+        let data = tar_with_entry("../evil.txt", b"pwned");
+        assert!(Untarrer { data }.untar(&out).is_err());
+        assert!(!root.join("evil.txt").exists());
+
+        std::fs::remove_dir_all(root).unwrap();
     }
 }
