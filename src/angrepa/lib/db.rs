@@ -188,7 +188,7 @@ impl<'a> Db<'a> {
             .limit(1)
             .load::<TargetModel>(self.conn)?;
 
-        let out = out.get(0).cloned();
+        let out = out.first().cloned();
 
         Ok(out)
     }
