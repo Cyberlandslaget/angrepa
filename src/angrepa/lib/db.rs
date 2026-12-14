@@ -214,16 +214,26 @@ impl<'a> Db<'a> {
             .filter(exploit::enabled.eq(true))
             .load::<ExploitModel>(self.conn)?;
 
-        let relevant_executions = ExecutionModel::belonging_to(&active_exploits)
+        // targets each exploit has already run against (per exploit, see 1.)
+        let mut already_exploited: std::collections::HashMap<i32, Vec<i32>> =
+            std::collections::HashMap::new();
+        for (exploit_id, target_id) in ExecutionModel::belonging_to(&active_exploits)
             .filter(execution::finished_at.gt(oldest))
-            .select(execution::target_id)
-            .load::<i32>(self.conn)?;
+            .select((execution::exploit_id, execution::target_id))
+            .load::<(i32, i32)>(self.conn)?
+        {
+            already_exploited
+                .entry(exploit_id)
+                .or_default()
+                .push(target_id);
+        }
 
         let mut target_exploits = Vec::new();
 
         for exploit in active_exploits {
+            let done = already_exploited.remove(&exploit.id).unwrap_or_default();
             let mut targets: Vec<TargetModel> = target::table
-                .filter(target::id.ne_all(&relevant_executions)) // 1.
+                .filter(target::id.ne_all(&done)) // 1.
                 .filter(target::service.eq(&exploit.service)) // 2.
                 .filter(target::created_at.gt(oldest)) // 3.
                 .order(target::created_at.asc())
@@ -292,6 +302,65 @@ mod tests {
             .into_iter()
             .flatten()
             .collect()
+    }
+
+    #[test]
+    #[ignore = "needs ANGREPA_TEST_DATABASE_URL"]
+    fn targets_exploited_by_one_exploit_stay_open_for_others() {
+        let mut conn = test_conn();
+        let mut db = Db::new(&mut conn);
+
+        let a = add_exploit(&mut db, "a", &["a1"]);
+        let b = add_exploit(&mut db, "b", &["b1"]);
+        db.start_exploit(a.id).unwrap();
+        db.start_exploit(b.id).unwrap();
+
+        let now = chrono::Utc::now().naive_utc();
+        let oldest = now - chrono::Duration::minutes(10);
+
+        db.add_team_checked("203.0.113.1", None).unwrap();
+        db.add_target(&TargetInserter {
+            flag_id: "fid".into(),
+            service: "db_test_service".into(),
+            team: "203.0.113.1".into(),
+            created_at: now,
+            target_tick: 1,
+        })
+        .unwrap();
+
+        let targets_for = |db: &mut Db, exploit_id: i32| -> usize {
+            db.get_exploitable_targets_updating(oldest)
+                .unwrap()
+                .into_iter()
+                .find(|(_, exploit)| exploit.id == exploit_id)
+                .map(|(targets, _)| targets.iter().filter(|t| t.team == "203.0.113.1").count())
+                .unwrap()
+        };
+        assert_eq!(targets_for(&mut db, a.id), 1);
+        assert_eq!(targets_for(&mut db, b.id), 1);
+
+        // exploit a runs against the target
+        let target_id = db
+            .get_exploitable_targets_updating(oldest)
+            .unwrap()
+            .into_iter()
+            .flat_map(|(targets, _)| targets)
+            .find(|t| t.team == "203.0.113.1")
+            .unwrap()
+            .id;
+        db.add_execution(&ExecutionInserter {
+            exploit_id: a.id,
+            output: String::new(),
+            exit_code: 0,
+            started_at: now,
+            finished_at: now,
+            target_id,
+        })
+        .unwrap();
+
+        // a is done with it, but b still has to run against it
+        assert_eq!(targets_for(&mut db, a.id), 0);
+        assert_eq!(targets_for(&mut db, b.id), 1);
     }
 
     #[test]
