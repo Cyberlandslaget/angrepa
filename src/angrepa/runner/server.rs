@@ -1,11 +1,11 @@
 use angrepa::config;
-use axum::{http::StatusCode, routing::get, Router};
-use diesel::r2d2::ConnectionManager;
-use diesel::r2d2::Pool;
+use axum::{http::StatusCode, routing::get, Json, Router};
+use diesel::r2d2::{ConnectionManager, Pool, PooledConnection};
 use diesel::PgConnection;
+use serde_json::{json, Value};
 use std::sync::Arc;
 use tower_http::cors::{Any, CorsLayer};
-use tracing::info;
+use tracing::{info, warn};
 
 use angrepa::get_connection_pool;
 
@@ -17,6 +17,22 @@ mod templates;
 pub struct AppState {
     db: Pool<ConnectionManager<PgConnection>>,
     config: config::Root,
+}
+
+impl AppState {
+    /// Gets a DB connection, or a ready-made 503 response if none is available
+    fn conn(
+        &self,
+    ) -> Result<PooledConnection<ConnectionManager<PgConnection>>, (StatusCode, Json<Value>)> {
+        self.db.get().map_err(|e| {
+            warn!("Failed to get a DB connection: {e}");
+            (
+                StatusCode::SERVICE_UNAVAILABLE,
+                json!({ "status": "error", "message": format!("Database unavailable: {e}") })
+                    .into(),
+            )
+        })
+    }
 }
 
 pub async fn run(addr: std::net::SocketAddr, config: config::Root, db_url: &str) {

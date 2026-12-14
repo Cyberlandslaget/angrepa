@@ -27,7 +27,10 @@ async fn internal_tick(State(state): State<Arc<AppState>>) -> (StatusCode, Json<
 
 // GET /info/teams
 async fn teams(State(state): State<Arc<AppState>>) -> (StatusCode, Json<Value>) {
-    let mut conn = state.db.get().unwrap();
+    let mut conn = match state.conn() {
+        Ok(conn) => conn,
+        Err(err) => return err,
+    };
     let mut db = Db::new(&mut conn);
 
     match db.teams() {
@@ -47,7 +50,10 @@ async fn team(
     State(state): State<Arc<AppState>>,
     Path(ip): Path<String>,
 ) -> (StatusCode, Json<Value>) {
-    let mut conn = state.db.get().unwrap();
+    let mut conn = match state.conn() {
+        Ok(conn) => conn,
+        Err(err) => return err,
+    };
     let mut db = Db::new(&mut conn);
 
     match db.team_by_ip(ip) {
@@ -73,7 +79,10 @@ async fn team_set_name(
     State(state): State<Arc<AppState>>,
     extract::Json(ipname): extract::Json<JsonConfig>,
 ) -> (StatusCode, Json<Value>) {
-    let mut conn = state.db.get().unwrap();
+    let mut conn = match state.conn() {
+        Ok(conn) => conn,
+        Err(err) => return err,
+    };
     let mut db = Db::new(&mut conn);
 
     match db.team_set_name(ipname.ip, ipname.name) {
@@ -88,7 +97,10 @@ async fn team_set_name(
 
 // GET /info/services
 async fn services(State(state): State<Arc<AppState>>) -> (StatusCode, Json<Value>) {
-    let mut conn = state.db.get().unwrap();
+    let mut conn = match state.conn() {
+        Ok(conn) => conn,
+        Err(err) => return err,
+    };
     let mut db = Db::new(&mut conn);
 
     match db.services() {
