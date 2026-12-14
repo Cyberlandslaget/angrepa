@@ -116,6 +116,11 @@ pub struct Manager {
 pub struct Runner {
     pub http_server: String,
     pub ws_server: String,
+    /// Origins (e.g. "http://localhost:5173") allowed to call the HTTP API
+    /// from a browser. Unset allows any origin, which lets any website a
+    /// teammate visits drive the API.
+    #[serde(default)]
+    pub cors_origins: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, Deserialize)]

@@ -35,6 +35,8 @@ cargo install diesel_cli --no-default-features --features postgres
 ```
 
 1. Create a [config](./config/)
+    - Set `runner.cors_origins` to your frontend's origin(s). If unset, any
+      website a teammate visits can call the API from their browser.
 
 2. Create a CTF specific [fetcher](./src/manager/fetcher/) and [submitter](./src/manager/submitter/)
     - Add your fetcher and submitter to [fetcher.rs](./src/manager/fetcher.rs) and [submitter.rs](./src/manager/submitter.rs)
