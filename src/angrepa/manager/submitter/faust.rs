@@ -1,9 +1,16 @@
-use std::{str::FromStr, time::Instant};
+use std::{
+    str::FromStr,
+    time::{Duration, Instant},
+};
 
 use super::{FlagStatus, SubmitError, Submitter};
 use async_trait::async_trait;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
 use tracing::{debug, warn};
+
+/// Upper bound for a whole submission round trip, so a stalled gameserver
+/// can't hang the submit task (the flags are requeued on error)
+const SUBMIT_TIMEOUT: Duration = Duration::from_secs(30);
 
 #[derive(Clone, Debug)]
 pub struct FaustSubmitter {
@@ -19,6 +26,21 @@ impl FaustSubmitter {
 #[async_trait]
 impl Submitter for FaustSubmitter {
     async fn submit(&self, flags: Vec<String>) -> Result<Vec<(String, FlagStatus)>, SubmitError> {
+        match tokio::time::timeout(SUBMIT_TIMEOUT, self.submit_inner(flags)).await {
+            Ok(result) => result,
+            Err(_) => Err(SubmitError::NetworkError(std::io::Error::new(
+                std::io::ErrorKind::TimedOut,
+                "faust submission timed out",
+            ))),
+        }
+    }
+}
+
+impl FaustSubmitter {
+    async fn submit_inner(
+        &self,
+        flags: Vec<String>,
+    ) -> Result<Vec<(String, FlagStatus)>, SubmitError> {
         if flags.is_empty() {
             return Ok(Vec::new());
         }
@@ -37,7 +59,12 @@ impl Submitter for FaustSubmitter {
 
         // https://ctf-gameserver.org/submission/
         while !header.ends_with(b"\n\n") {
-            socket.read_until(b'\n', &mut header).await?;
+            if socket.read_until(b'\n', &mut header).await? == 0 {
+                return Err(SubmitError::NetworkError(std::io::Error::new(
+                    std::io::ErrorKind::UnexpectedEof,
+                    "connection closed while reading header",
+                )));
+            }
         }
         debug!("Header read.");
 
@@ -125,5 +152,72 @@ impl Submitter for FaustSubmitter {
         );
 
         Ok(statuses)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::io::AsyncReadExt;
+    use tokio::net::TcpListener;
+
+    /// Starts a one-shot fake gameserver, returning its address
+    async fn fake_gameserver<F, Fut>(handler: F) -> String
+    where
+        F: FnOnce(tokio::net::TcpStream) -> Fut + Send + 'static,
+        Fut: std::future::Future<Output = ()> + Send,
+    {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap().to_string();
+        tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            handler(stream).await;
+        });
+        addr
+    }
+
+    #[tokio::test]
+    async fn parses_statuses() {
+        let addr = fake_gameserver(|mut stream| async move {
+            stream.write_all(b"ctf-gameserver\n\n").await.unwrap();
+            let mut buf = vec![0; 1024];
+            let _ = stream.read(&mut buf).await.unwrap();
+            stream
+                .write_all(b"FLAG_A OK\nFLAG_B DUP You already submitted this flag\n")
+                .await
+                .unwrap();
+        })
+        .await;
+
+        let statuses = FaustSubmitter::new(addr)
+            .submit(vec!["FLAG_A".into(), "FLAG_B".into()])
+            .await
+            .unwrap();
+
+        assert_eq!(
+            statuses,
+            vec![
+                ("FLAG_A".to_string(), FlagStatus::Ok),
+                ("FLAG_B".to_string(), FlagStatus::Duplicate),
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn eof_during_header_is_an_error() {
+        // close before the header is complete; this used to spin forever
+        let addr = fake_gameserver(|mut stream| async move {
+            stream.write_all(b"ctf-gameserver\n").await.unwrap();
+        })
+        .await;
+
+        let result = tokio::time::timeout(
+            Duration::from_secs(5),
+            FaustSubmitter::new(addr).submit(vec!["FLAG_A".into()]),
+        )
+        .await
+        .expect("submit should fail fast, not hang");
+
+        assert!(matches!(result, Err(SubmitError::NetworkError(_))));
     }
 }
