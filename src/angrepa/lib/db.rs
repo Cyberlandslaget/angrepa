@@ -129,6 +129,17 @@ impl<'a> Db<'a> {
         Ok(())
     }
 
+    /// Puts flags back in the submission queue, e.g. after a failed submit
+    pub fn set_flags_unsubmitted(&mut self, texts: &[String]) -> Result<(), DbError> {
+        use crate::schema::flag::dsl::*;
+
+        diesel::update(flag.filter(text.eq_any(texts)))
+            .set(submitted.eq(false))
+            .execute(self.conn)?;
+
+        Ok(())
+    }
+
     // service
 
     /// Ignores conflicts

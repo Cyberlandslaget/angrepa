@@ -5,11 +5,14 @@ use diesel::{
 };
 use std::collections::HashSet;
 use tokio::spawn;
-use tracing::{info, trace};
+use tracing::{info, trace, warn};
 
 use super::submitter::{FlagStatus, Submitter};
 
 /// Submits flags
+///
+/// The flags must already be marked as submitted. If submission fails they
+/// are put back in the queue so the next round retries them.
 async fn submit(
     submitter: impl Submitter + Send + Sync + Clone + 'static,
     flag_strings: Vec<String>,
@@ -17,7 +20,19 @@ async fn submit(
 ) {
     let mut db = Db::new(&mut conn);
 
-    let results = submitter.submit(flag_strings).await.unwrap();
+    let results = match submitter.submit(flag_strings.clone()).await {
+        Ok(results) => results,
+        Err(e) => {
+            warn!(
+                "Failed to submit {} flags, will retry: {e}",
+                flag_strings.len()
+            );
+            if let Err(e) = db.set_flags_unsubmitted(&flag_strings) {
+                warn!("Failed to requeue flags: {e}");
+            }
+            return;
+        }
+    };
 
     let accepted = results
         .iter()
@@ -32,8 +47,9 @@ async fn submit(
     }
 
     for (flag_str, status) in results {
-        db.update_flag_status(&flag_str, &status.to_string())
-            .unwrap();
+        if let Err(e) = db.update_flag_status(&flag_str, &status.to_string()) {
+            warn!("Failed to update status of flag '{flag_str}': {e}");
+        }
     }
 }
 
@@ -45,34 +61,49 @@ pub async fn run(submitter: impl Submitter + Send + Sync + Clone + 'static, db_u
     let mut send_signal = tokio::time::interval(std::time::Duration::from_secs(3));
     send_signal.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
 
-    let mut seen_flags: HashSet<String> = HashSet::new();
     let db_pool = get_connection_pool(db_url).unwrap();
 
     loop {
         send_signal.tick().await;
 
-        // extract out flags from the queue, then delete them
-        let flags = db.get_unsubmitted_flags().unwrap();
+        let flags = match db.get_unsubmitted_flags() {
+            Ok(flags) => flags,
+            Err(e) => {
+                warn!("Failed to fetch unsubmitted flags: {e}");
+                continue;
+            }
+        };
+
+        // preemptively mark them as submitted. the same flag text can occur
+        // in several rows (e.g. two exploits hitting the same target), but
+        // statuses are updated by text, so each text only needs sending once
+        let mut seen: HashSet<String> = HashSet::new();
         let mut flag_strings: Vec<String> = Vec::new();
 
-        for flag in &flag_strings {
-            seen_flags.insert(flag.clone());
-        }
-
-        // preemtively mark them as submitted
         for flag in flags {
-            if seen_flags.contains(&flag.text) {
+            if let Err(e) = db.set_flag_submitted(flag.id) {
+                warn!("Failed to mark flag {} as submitted: {e}", flag.id);
                 continue;
             }
 
-            db.set_flag_submitted(flag.id).unwrap();
-            flag_strings.push(flag.text);
+            if seen.insert(flag.text.clone()) {
+                flag_strings.push(flag.text);
+            }
         }
 
         let chunks = flag_strings.chunks(150);
         trace!("chunk len {}", chunks.len());
         for flags in chunks {
-            let conn = db_pool.get().unwrap();
+            let conn = match db_pool.get() {
+                Ok(conn) => conn,
+                Err(e) => {
+                    warn!("Failed to get DB connection, requeueing flags: {e}");
+                    if let Err(e) = db.set_flags_unsubmitted(flags) {
+                        warn!("Failed to requeue flags: {e}");
+                    }
+                    continue;
+                }
+            };
             spawn(submit(submitter.clone(), flags.to_vec(), conn));
         }
     }
