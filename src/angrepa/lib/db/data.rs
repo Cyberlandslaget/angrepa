@@ -55,7 +55,7 @@ impl<'a> Db<'a> {
     ) -> Result<(), Report> {
         use crate::schema::exploit::dsl::*;
 
-        diesel::update(exploit.filter(id.eq(exp_id)))
+        let updated = diesel::update(exploit.filter(id.eq(exp_id)))
             .set((
                 name.eq(exp_name),
                 blacklist.eq(exp_blacklist),
@@ -63,7 +63,7 @@ impl<'a> Db<'a> {
             ))
             .execute(self.conn)?;
 
-        Ok(())
+        Ok(super::expect_one_row(updated)?)
     }
 
     pub fn teams(&mut self) -> Result<Vec<TeamModel>, Report> {
@@ -83,11 +83,11 @@ impl<'a> Db<'a> {
     pub fn team_set_name(&mut self, team_ip: String, team_name: String) -> Result<(), Report> {
         use crate::schema::team::dsl::*;
 
-        diesel::update(team.filter(ip.eq(team_ip)))
+        let updated = diesel::update(team.filter(ip.eq(team_ip)))
             .set(name.eq(team_name))
             .execute(self.conn)?;
 
-        Ok(())
+        Ok(super::expect_one_row(updated)?)
     }
 
     pub fn services(&mut self) -> Result<Vec<ServiceModel>, Report> {

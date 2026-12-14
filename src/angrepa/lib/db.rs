@@ -18,6 +18,15 @@ pub enum DbError {
     Diesel(#[from] diesel::result::Error),
 }
 
+/// Turns an UPDATE that matched nothing into a `NotFound` error, so callers
+/// don't report success for e.g. a nonexistent exploit id
+pub(crate) fn expect_one_row(updated: usize) -> Result<(), DbError> {
+    match updated {
+        0 => Err(DbError::Diesel(diesel::result::Error::NotFound)),
+        _ => Ok(()),
+    }
+}
+
 impl<'a> Db<'a> {
     pub fn new(conn: &'a mut PgConnection) -> Self {
         Self { conn }
@@ -48,21 +57,21 @@ impl<'a> Db<'a> {
     pub fn start_exploit(&mut self, target_id: i32) -> Result<(), DbError> {
         use crate::schema::exploit::dsl::*;
 
-        diesel::update(exploit.filter(id.eq(target_id)))
+        let updated = diesel::update(exploit.filter(id.eq(target_id)))
             .set(enabled.eq(true))
             .execute(self.conn)?;
 
-        Ok(())
+        expect_one_row(updated)
     }
 
     pub fn stop_exploit(&mut self, target_id: i32) -> Result<(), DbError> {
         use crate::schema::exploit::dsl::*;
 
-        diesel::update(exploit.filter(id.eq(target_id)))
+        let updated = diesel::update(exploit.filter(id.eq(target_id)))
             .set(enabled.eq(false))
             .execute(self.conn)?;
 
-        Ok(())
+        expect_one_row(updated)
     }
 
     /// Replaces the container pool of a single exploit
@@ -283,6 +292,29 @@ mod tests {
             .into_iter()
             .flatten()
             .collect()
+    }
+
+    #[test]
+    #[ignore = "needs ANGREPA_TEST_DATABASE_URL"]
+    fn updating_missing_rows_is_an_error() {
+        let mut conn = test_conn();
+        let mut db = Db::new(&mut conn);
+
+        let missing = i32::MAX;
+        assert!(db.start_exploit(missing).is_err());
+        assert!(db.stop_exploit(missing).is_err());
+        assert!(db
+            .exploit_edit_config(missing, "x".into(), vec![], 1)
+            .is_err());
+        assert!(db
+            .team_set_name("203.0.113.254".into(), "x".into())
+            .is_err());
+
+        let a = add_exploit(&mut db, "a", &["a1"]);
+        db.start_exploit(a.id).unwrap();
+        assert!(db.exploit(a.id).unwrap().enabled);
+        db.stop_exploit(a.id).unwrap();
+        assert!(!db.exploit(a.id).unwrap().enabled);
     }
 
     #[test]
