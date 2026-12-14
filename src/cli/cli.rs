@@ -10,7 +10,9 @@ use tar::Archive;
 use tokio::time::Instant;
 
 pub mod exploit;
+pub mod http;
 pub mod template;
+use http::parse_host;
 
 #[derive(FromArgs, Debug)]
 /// cli
@@ -18,9 +20,10 @@ pub struct Args {
     #[argh(
         option,
         short = 'h',
-        default = r#""http://angrepa.cybl:8000".parse().expect("invalid url")"#
+        default = r#""http://angrepa.cybl:8000".parse().expect("invalid url")"#,
+        from_str_fn(parse_host)
     )]
-    /// the ataka instance to connect to
+    /// the angrepa instance to connect to, e.g. 10.0.0.5:8000 (http:// is assumed)
     pub host: Url,
 
     #[argh(subcommand)]
@@ -46,47 +49,32 @@ struct Ping {}
 async fn main() {
     color_eyre::install().unwrap();
 
-    let mut args = argh::from_env::<Args>();
+    let args = argh::from_env::<Args>();
 
-    // add http:// if no prefix
-    args.host = if args.host.cannot_be_a_base() {
-        let inner = "http://".to_owned() + args.host.as_str();
-        Url::try_from(inner.as_str()).expect("failed trying to fix url")
-    } else {
-        args.host
-    };
-
-    match &args.cmd {
+    let result = match &args.cmd {
         Command::Ping(ping) => ping.run(&args).await,
         Command::Exploit(expl) => expl.run(&args).await,
         Command::Template(templ) => templ.run(&args).await,
+    };
+
+    // a readable message and a non-zero exit code, so failures are scriptable
+    if let Err(e) = result {
+        eprintln!("{} {e:#}", colored::Colorize::red("error:"));
+        exit(1);
     }
 }
 
 impl Ping {
-    async fn run(&self, args: &Args) {
-        let client = reqwest::Client::new();
+    async fn run(&self, args: &Args) -> Result<(), Report> {
+        let url = http::endpoint(&args.host, "/ping")?;
 
-        let url = args.host.join("/ping").unwrap();
+        let before = Instant::now();
+        let response = http::send(reqwest::Client::new().get(url)).await?;
+        let time = before.elapsed();
 
-        let (resp, time) = {
-            let before = Instant::now();
-            let res = client.get(url.clone()).send().await;
-            match res {
-                Ok(res) => (res, before.elapsed()),
-                Err(e) => {
-                    if e.is_connect() {
-                        println!("Cannot connect to '{}'!", url);
-                    } else {
-                        println!("Error: {:?}", e);
-                    }
-                    exit(1);
-                }
-            }
-        };
-
-        let text = resp.text().await.unwrap();
+        let text = response.text().await?;
         println!("got {} in {:?}", text, time);
+        Ok(())
     }
 }
 
