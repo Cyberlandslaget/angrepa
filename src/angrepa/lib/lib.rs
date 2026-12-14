@@ -23,6 +23,9 @@ pub fn get_connection_pool(url: &str) -> Result<Pool<ConnectionManager<PgConnect
     let manager = ConnectionManager::<PgConnection>::new(url);
     Ok(Pool::builder()
         .max_size(100)
+        // open connections on demand; r2d2 otherwise eagerly opens max_size
+        // (100) connections for every pool, and the server creates several
+        .min_idle(Some(1))
         .test_on_check_out(true)
         .connection_timeout(GET_TIMEOUT)
         .build(manager)?)
