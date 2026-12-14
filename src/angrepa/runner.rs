@@ -2,6 +2,10 @@ use std::collections::HashSet;
 
 use bollard::Docker;
 use chrono::NaiveDateTime;
+use diesel::{
+    r2d2::{ConnectionManager, Pool},
+    PgConnection,
+};
 use regex::Regex;
 
 use color_eyre::Report;
@@ -51,10 +55,20 @@ impl Runner {
         for (targets, exploit) in targets {
             let docker = docker.clone();
 
+            // one broken exploit must not stop the others from running
             let mut instance =
-                InitalizedExploit::from_model(docker, exploit.clone(), Db::new(&mut conn))
+                match InitalizedExploit::from_model(docker, exploit.clone(), Db::new(&mut conn))
                     .await
-                    .unwrap();
+                {
+                    Ok(instance) => instance,
+                    Err(err) => {
+                        warn!(
+                            "Failed to initialize exploit {} ('{}'): {:?}",
+                            exploit.id, exploit.name, err
+                        );
+                        continue;
+                    }
+                };
 
             let blacklist: HashSet<_> = exploit.blacklist.iter().flatten().cloned().collect();
 
@@ -84,12 +98,15 @@ impl Runner {
 
                     // a long ass time, should never happen that it doesnt quit before this due to other timeout mesaures, but we should be notified if it doesnt
                     let exec = timeout(tokio::time::Duration::from_secs(600), exec_future).await;
-                    let exec = exec.map(|inner| inner.unwrap());
-
                     let mut logs: String = rx.stream().collect().await;
 
                     let exec = match exec {
-                        Ok(exec) => exec,
+                        Ok(Ok(exec)) => exec,
+                        Ok(Err(err)) => {
+                            warn!("Exploit execution failed: {:?}", err);
+                            logs += &format!("angrepa: execution failed: {err}");
+                            RunLog { exit_code: 1 }
+                        }
                         Err(_) => {
                             warn!("Execution didn't stop after 10 minutes. Quite bad!");
                             logs += "angrepa: listener killed due to timeout. this is bad!";
@@ -99,35 +116,20 @@ impl Runner {
 
                     let finished_at = chrono::Utc::now().naive_utc();
 
-                    let mut conn = db_pool.get().unwrap();
-                    let mut db = Db::new(&mut conn);
-                    let execution = db
-                        .add_execution(&ExecutionInserter {
-                            exploit_id: exploit.id,
-                            output: logs.clone().replace('\x00', ""), // fix this ugly shit
-                            exit_code: exec.exit_code as i32,
-                            started_at,
-                            finished_at,
-                            target_id: target.id,
-                        })
-                        .unwrap();
+                    let execution = ExecutionInserter {
+                        exploit_id: exploit.id,
+                        output: logs.replace('\x00', ""), // fix this ugly shit
+                        exit_code: exec.exit_code as i32,
+                        started_at,
+                        finished_at,
+                        target_id: target.id,
+                    };
 
-                    // only unique flags
-                    let flags: HashSet<String> = flag_regex
-                        .captures_iter(&logs)
-                        .map(|cap| cap[0].to_string())
-                        .collect();
-
-                    for flag in flags {
-                        db.add_flag(&FlagInserter {
-                            text: flag,
-                            status: "".to_string(),
-                            submitted: false,
-                            timestamp: chrono::Utc::now().naive_utc(),
-                            execution_id: execution.id,
-                            exploit_id: exploit.id,
-                        })
-                        .unwrap();
+                    if let Err(err) = record_execution(&db_pool, &flag_regex, execution, &logs) {
+                        warn!(
+                            "Failed to record execution of exploit {}: {:?}",
+                            exploit.id, err
+                        );
                     }
                 });
             }
@@ -166,6 +168,42 @@ impl Runner {
             );
         }
     }
+}
+
+/// Stores an execution and the unique flags found in its output
+fn record_execution(
+    db_pool: &Pool<ConnectionManager<PgConnection>>,
+    flag_regex: &Regex,
+    execution: ExecutionInserter,
+    logs: &str,
+) -> Result<(), Report> {
+    let mut conn = db_pool.get()?;
+    let mut db = Db::new(&mut conn);
+
+    let exploit_id = execution.exploit_id;
+    let execution = db.add_execution(&execution)?;
+
+    // only unique flags
+    let flags: HashSet<String> = flag_regex
+        .captures_iter(logs)
+        .map(|cap| cap[0].to_string())
+        .collect();
+
+    for flag in flags {
+        // keep going so one bad insert doesn't lose the remaining flags
+        if let Err(err) = db.add_flag(&FlagInserter {
+            text: flag.clone(),
+            status: "".to_string(),
+            submitted: false,
+            timestamp: chrono::Utc::now().naive_utc(),
+            execution_id: execution.id,
+            exploit_id,
+        }) {
+            warn!("Failed to store flag '{flag}': {:?}", err);
+        }
+    }
+
+    Ok(())
 }
 
 pub async fn main(config: config::Root) -> Result<(), Report> {
