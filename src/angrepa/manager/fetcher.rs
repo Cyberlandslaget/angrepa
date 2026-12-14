@@ -206,6 +206,7 @@ pub async fn run(fetcher: impl Fetcher, config: &config::Root) {
 
         let mut target_skipped = 0;
         let mut target_tried = 0;
+        let mut target_failed = 0;
 
         // servicess without flagids
         for service_name in &common.services_without_flagid {
@@ -248,14 +249,9 @@ pub async fn run(fetcher: impl Fetcher, config: &config::Root) {
                         };
 
                         // this wont work cross-restarts, but hey a few extra runs wont hurt, right? right??
-                        let new = seen_flagids.insert((
-                            // no tick, because ecsc, faust, etc gives all flagids, and we just remove dups
-                            service_name.clone(),
-                            team_ip.clone(),
-                            flag_id_str,
-                        ));
-
-                        if !new {
+                        // no tick, because ecsc, faust, etc gives all flagids, and we just remove dups
+                        let key = (service_name.clone(), team_ip.clone(), flag_id_str);
+                        if seen_flagids.contains(&key) {
                             target_skipped += 1;
                             continue;
                         }
@@ -268,10 +264,14 @@ pub async fn run(fetcher: impl Fetcher, config: &config::Root) {
                             target_tick: *tick,
                         };
 
+                        // only remember it once stored, so a failed insert is retried next tick
                         match db.add_target(&inserter) {
-                            Ok(_) => (),
+                            Ok(_) => {
+                                seen_flagids.insert(key);
+                            }
                             Err(e) => {
                                 error!("Could not add target: {}", e);
+                                target_failed += 1;
                                 continue;
                             }
                         }
@@ -279,7 +279,12 @@ pub async fn run(fetcher: impl Fetcher, config: &config::Root) {
                 }
             }
         }
-        debug!("{} targets added, skipped {}", target_tried, target_skipped);
+        debug!(
+            "{} targets added, {} already known, {} failed",
+            target_tried - target_skipped - target_failed,
+            target_skipped,
+            target_failed
+        );
     }
 }
 
