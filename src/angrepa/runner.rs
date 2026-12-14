@@ -16,7 +16,7 @@ use tracing::{info, warn};
 use angrepa::{
     config::{self},
     db::Db,
-    db_connect, get_connection_pool,
+    get_connection_pool,
     models::{ExecutionInserter, FlagInserter},
 };
 
@@ -34,13 +34,25 @@ impl Runner {
     async fn tick(
         config: config::Root,
         flag_regex: Regex,
-        db_url: &str,
+        db_pool: Pool<ConnectionManager<PgConnection>>,
         earliest_valid_time: NaiveDateTime,
     ) {
-        let mut conn = db_connect(db_url).unwrap();
+        let mut conn = match db_pool.get() {
+            Ok(conn) => conn,
+            Err(err) => {
+                warn!("Skipping tick, no DB connection: {err}");
+                return;
+            }
+        };
         let mut db = Db::new(&mut conn);
 
-        let docker = Docker::connect_with_local_defaults().unwrap();
+        let docker = match Docker::connect_with_local_defaults() {
+            Ok(docker) => docker,
+            Err(err) => {
+                warn!("Skipping tick, cannot connect to docker: {err}");
+                return;
+            }
+        };
 
         let targets = match db.get_exploitable_targets_updating(earliest_valid_time) {
             Ok(targets) => targets,
@@ -49,8 +61,6 @@ impl Runner {
                 return;
             }
         };
-
-        let db_pool = get_connection_pool(db_url).unwrap();
 
         for (targets, exploit) in targets {
             let docker = docker.clone();
@@ -146,11 +156,20 @@ impl Runner {
 
         let flag_regex = Regex::new(&config.common.format).unwrap();
 
+        // one pool for the runner's lifetime, rather than a new one per tick
+        let db_pool = match get_connection_pool(&config.database.url()) {
+            Ok(pool) => pool,
+            Err(err) => {
+                tracing::error!("Runner cannot create a DB pool, not running exploits: {err}");
+                return;
+            }
+        };
+
         loop {
             tick_interval.tick().await;
 
             let flag_regex = flag_regex.clone();
-            let db_url = config.database.url();
+            let db_pool = db_pool.clone();
 
             // mid inbetween so that if we start ex. 0.01s earlier than last tick, we dont take too many
             // -0.5 because of the afformentioned in-betweening
@@ -164,7 +183,7 @@ impl Runner {
             let config = config.clone();
 
             spawn(
-                async move { Runner::tick(config, flag_regex, &db_url, earliest_valid_time).await },
+                async move { Runner::tick(config, flag_regex, db_pool, earliest_valid_time).await },
             );
         }
     }
