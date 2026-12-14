@@ -94,13 +94,12 @@ impl Common {
 
     // see the test for exactly how it works
     pub fn current_tick(&self, current_time: DateTime<chrono::Utc>) -> i64 {
-        let seconds_after_start = current_time - self.start;
+        let ms_after_start = (current_time - self.start).num_milliseconds();
+        let tick_ms = (self.tick * 1000) as i64;
 
-        // ew float
-        let ticks_after_start = (seconds_after_start.num_seconds() as f64) / (self.tick as f64);
-
-        // round down, so ex. 1ms before start, we're at -1, not 0
-        ticks_after_start.floor() as i64
+        // round down (towards negative infinity), so ex. 1ms before start,
+        // we're at -1, not 0
+        ms_after_start.div_euclid(tick_ms)
     }
 }
 
@@ -274,5 +273,17 @@ mod tests {
         // one hour before start
         let one_hour_before_start = common.current_tick(common.start - chrono::Duration::hours(1));
         assert_eq!(one_hour_before_start, -60);
+
+        // sub-second offsets must round down too, not towards zero
+        let ms_before_start = common.current_tick(common.start - chrono::Duration::milliseconds(1));
+        assert_eq!(ms_before_start, -1);
+
+        let ms_before_tick_one =
+            common.current_tick(common.start + chrono::Duration::milliseconds(59_999));
+        assert_eq!(ms_before_tick_one, 0);
+
+        let ms_before_tick_minus_one =
+            common.current_tick(common.start - chrono::Duration::milliseconds(60_001));
+        assert_eq!(ms_before_tick_minus_one, -2);
     }
 }
