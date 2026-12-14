@@ -152,23 +152,24 @@ mod tests {
 
     #[tokio::test]
     async fn faust_local_test() {
-        let gameserver = tokio::spawn(async move {
-            let teams = warp::path!("teams").map(|| TEAMS_JSON);
-            let scoreboard = warp::path!("scoreboard").map(|| SCOREBOARD_JSON);
-            warp::serve(teams.or(scoreboard))
-                .run(([127, 0, 0, 1], 8888))
-                .await
-        });
+        let teams = warp::path!("teams").map(|| TEAMS_JSON);
+        let scoreboard = warp::path!("scoreboard").map(|| SCOREBOARD_JSON);
+        // ephemeral port, bound before we send any request
+        let (addr, server) = warp::serve(teams.or(scoreboard)).bind_ephemeral(([127, 0, 0, 1], 0));
+        let gameserver = tokio::spawn(server);
 
         let fetcher = FaustFetcher::new(
-            "http://localhost:8888/teams".to_string(),
-            "http://localhost:8888/scoreboard".to_string(),
+            format!("http://{addr}/teams"),
+            format!("http://{addr}/scoreboard"),
             "1.20.{x}.1".to_string(),
         );
 
         let services = fetcher.services().await.unwrap();
 
-        dbg!(&services);
+        // all flag ids for the team are attributed to the current tick
+        let ticks = &services.0["service_1"].teams["1.20.2.1"].ticks;
+        assert_eq!(ticks.keys().copied().collect::<Vec<_>>(), vec![271]);
+        assert_eq!(ticks[&271].len(), 2);
 
         gameserver.abort();
     }

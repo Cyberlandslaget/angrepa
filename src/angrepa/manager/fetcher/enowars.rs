@@ -124,15 +124,13 @@ mod tests {
     #[tokio::test]
     /// Fetch the response from a local test server
     async fn eno_local_test() {
-        let gameserver = tokio::spawn(async move {
-            // note, content-type not set probably
-            let endpoint = warp::path!("endpoint").map(|| JSON);
+        // note, content-type not set probably
+        let endpoint = warp::path!("endpoint").map(|| JSON);
+        // ephemeral port, bound before we send any request
+        let (addr, server) = warp::serve(endpoint).bind_ephemeral(([127, 0, 0, 1], 0));
+        let gameserver = tokio::spawn(server);
 
-            warp::serve(endpoint).run(([127, 0, 0, 1], 9999)).await
-        });
-
-        let fetcher =
-            EnowarsFetcher::new("http://localhost:9999/endpoint".to_string(), "".to_string());
+        let fetcher = EnowarsFetcher::new(format!("http://{addr}/endpoint"), "".to_string());
 
         let services = fetcher.services().await.unwrap();
 
